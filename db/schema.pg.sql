@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS flights (
   org_id INTEGER NOT NULL REFERENCES orgs(id),
   mission_id INTEGER REFERENCES missions(id),
   mission_name TEXT,
-  project_name TEXT DEFAULT '惠州演示区巡检项目',
+  project_name TEXT DEFAULT '雪象演示区巡检项目',
   device_id INTEGER REFERENCES devices(id),
   device_name TEXT,
   dock_id INTEGER REFERENCES docks(id),

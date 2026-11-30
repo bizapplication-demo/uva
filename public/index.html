@@ -11,7 +11,7 @@
 <div id="app">
   <header class="topbar">
     <div class="logo">UVA<span>·</span></div>
-    <select id="orgSelect" aria-label="项目/组织"><option>惠州演示区巡检项目</option><option>演示区测绘项目</option></select>
+    <select id="orgSelect" aria-label="项目/组织"><option>雪象演示区巡检项目</option><option>演示区测绘项目</option></select>
     <div class="avatars" id="avatarGroup" title="区域成员"></div>
     <span class="sim-badge">模拟数据</span>
     <div class="top-right">
@@ -55,13 +55,15 @@
               <div class="chat-input"><input id="chatInput" placeholder="创建任务或提问…"><button id="chatSend">发送</button></div>
             </aside>
             <div class="mapwrap">
+              <div id="amap"></div>
               <canvas id="mapCanvas"></canvas>
               <div class="map-tools">
-                <button title="指北">N</button><button title="图层" id="layerBtn">▧</button>
+                <button title="指北" id="northBtn">N</button><button title="图层" id="layerBtn">▧</button>
                 <button title="放大" id="zoomIn">+</button><button title="缩小" id="zoomOut">−</button>
                 <button title="全屏" onclick="document.documentElement.requestFullscreen()">⛶</button>
               </div>
-              <div class="map-legend">■ <span style="color:#e5534b">限飞区</span> ■ <span style="color:#e0a63c">任务区</span> ■ <span style="color:#d7dee9">区域边界</span> · ✈ 无人机 · ⌂ 机巢 · 坐标为虚构演示区</div>
+              <div id="layerMenu"><button data-layer="sat" class="on">卫星</button><button data-layer="street">街道</button><button data-layer="dark">深色</button></div>
+              <div class="map-legend">■ <span style="color:#e5534b">限飞区</span> ■ <span style="color:#e0a63c">任务区</span> ■ <span style="color:#d7dee9">区域边界</span> · ✈ 无人机 · ⌂ 机巢 · 底图 © 高德地图 · 标记与轨迹均为模拟数据，锚点：深圳雪象站 <span id="mapFallbackNote" style="display:none;color:#e0a63c">· 真地图加载失败，已切离线示意图</span></div>
             </div>
             <aside class="rightpanel">
               <div id="detailSlot"></div>
@@ -136,6 +138,7 @@
     </div>
   </div>
 </div>
+<script src="/uva/amap-config.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

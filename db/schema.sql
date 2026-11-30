@@ -1,5 +1,5 @@
 -- UVA schema — §8 数据模型 (v0.1 草案落地)
--- 所有表服务于模拟系统；坐标为虚构「惠州演示区」演示坐标 (lng/lat 近似值, 非真实设备位置)
+-- 所有表服务于模拟系统；坐标为模拟「深圳雪象演示区」演示坐标 (GCJ-02, 锚点雪象站, 非真实设备位置)
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
@@ -82,7 +82,7 @@ CREATE TABLE IF NOT EXISTS flights (
   org_id INTEGER NOT NULL REFERENCES orgs(id),
   mission_id INTEGER REFERENCES missions(id),
   mission_name TEXT,
-  project_name TEXT DEFAULT '惠州演示区巡检项目',
+  project_name TEXT DEFAULT '雪象演示区巡检项目',
   device_id INTEGER REFERENCES devices(id),
   device_name TEXT,
   dock_id INTEGER REFERENCES docks(id),

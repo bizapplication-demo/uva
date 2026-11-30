@@ -77,6 +77,13 @@ async function handle(req, res) {
     });
   }
 
+  // 高德地图前端配置 (免鉴权): 只下发公开 Key 与代理地址, jscode 永不经此接口
+  if (p === '/uva/amap-config.js' && method === 'GET') {
+    const body = 'window.__AMAP__=' + JSON.stringify({ key: config.amap.key, serviceHost: config.amap.serviceHost }) + ';';
+    res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(body);
+  }
+
   // 登录 (免鉴权)
   if (p === '/uva/api/v1/login' && method === 'POST') {
     const body = await readBody(req);

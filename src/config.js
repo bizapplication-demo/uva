@@ -40,6 +40,11 @@ const config = {
     port: parseInt(process.env.REDIS_PORT || '6379', 10),
     password: process.env.REDIS_PASSWORD || '',
   },
+  amap: {
+    // 高德真地图 (态势页): Key 由服务端环境变量注入前端, 不入仓; jscode 只放 nginx 代理配置, 不经本服务
+    key: process.env.AMAP_JS_KEY || '',
+    serviceHost: process.env.AMAP_SERVICE_HOST || 'https://app.outofwork.cn/_AMapService',
+  },
   mqtt: {
     url: process.env.MQTT_URL || `mqtt://${TX}:1883`,
   },

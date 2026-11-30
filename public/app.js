@@ -4,6 +4,7 @@ const BASE = '/uva/api/v1';
 let token = localStorage.getItem('uva_token') || '';
 let state = { devices: [], docks: [], missions: [], alerts: [], fences: [], waylines: [], records: [], members: [], selected: null, trails: {}, zoom: 1 };
 const $ = (s) => document.querySelector(s);
+let mapMode = 'canvas'; // 'canvas' 兜底示意 | 'amap' 真地图 (高德模块在下方)
 
 async function api(path, opts = {}) {
   const r = await fetch(BASE + path, { ...opts, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, ...(opts.headers || {}) } });
@@ -52,7 +53,7 @@ async function initApp() {
   $('#dataTime').textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
   $('#trackFlying').textContent = ov.data.devicesFlying;
   $('#avatarGroup').innerHTML = state.members.slice(0, 6).map(m => `<i style="background:${m.avatarColor}" title="${esc(m.displayName)}">${esc(m.displayName.slice(-1))}</i>`).join('') + `<span class="muted" style="margin-left:6px">${state.members.length} 人</span>`;
-  renderDocks(); renderTasks(); connectSSE(); startVideoSim(); drawMap();
+  renderDocks(); renderTasks(); connectSSE(); startVideoSim(); drawMap(); initAmap();
   $('#alertCount').addEventListener('click', () => openTab('alerts'));
 }
 function renderDocks() {
@@ -98,9 +99,10 @@ function selectObject(kind, id, cockpit = false) {
 }
 
 /* ---------- 地图 (canvas 自绘) ---------- */
-const BOUNDS = { lngMin: 114.370, lngMax: 114.404, latMin: 23.138, latMax: 23.172 };
+const BOUNDS = { lngMin: 114.0618, lngMax: 114.0958, latMin: 22.6401, latMax: 22.6741 }; // GCJ-02 雪象演示区 (Canvas 兜底/规划/回放示意共用)
 function proj(lng, lat, w, h) { return [((lng - BOUNDS.lngMin) / (BOUNDS.lngMax - BOUNDS.lngMin)) * w, h - ((lat - BOUNDS.latMin) / (BOUNDS.latMax - BOUNDS.latMin)) * h]; }
 function drawMap() {
+  if (mapMode === 'amap') { updateAmap(); return; }
   const cv = $('#mapCanvas'); if (!cv || activeTab !== 'situation') return;
   const r = cv.parentElement.getBoundingClientRect(); cv.width = r.width; cv.height = r.height;
   const ctx = cv.getContext('2d'); const W = cv.width, H = cv.height;
@@ -111,10 +113,10 @@ function drawMap() {
   for (let y = 0; y < H; y += 48) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
   // 抽象道路 / 水体
   ctx.strokeStyle = '#24344a'; ctx.lineWidth = 5; ctx.beginPath();
-  let p = proj(114.370, 23.150, W, H); ctx.moveTo(p[0], p[1]); p = proj(114.404, 23.153, W, H); ctx.lineTo(p[0], p[1]); ctx.stroke();
+  let p = proj(114.0618, 22.6521, W, H); ctx.moveTo(p[0], p[1]); p = proj(114.0958, 22.6551, W, H); ctx.lineTo(p[0], p[1]); ctx.stroke();
   ctx.strokeStyle = '#1b3a55'; ctx.lineWidth = 10; ctx.beginPath();
-  p = proj(114.390, 23.172, W, H); ctx.moveTo(p[0], p[1]); p = proj(114.396, 23.138, W, H); ctx.lineTo(p[0], p[1]); ctx.stroke();
-  ctx.fillStyle = '#5b6b82'; ctx.font = '11px sans-serif'; ctx.fillText('演示水体（虚构）', proj(114.393, 23.161, W, H)[0], proj(114.393, 23.161, W, H)[1]);
+  p = proj(114.0818, 22.6741, W, H); ctx.moveTo(p[0], p[1]); p = proj(114.0878, 22.6401, W, H); ctx.lineTo(p[0], p[1]); ctx.stroke();
+  ctx.fillStyle = '#5b6b82'; ctx.font = '11px sans-serif'; ctx.fillText('示意水体', proj(114.0848, 22.6631, W, H)[0], proj(114.0848, 22.6631, W, H)[1]);
   // 围栏
   const fenceColor = { no_fly: '#e5534b', mission: '#e0a63c', area: '#d7dee9' };
   for (const f of state.fences) {
@@ -156,9 +158,110 @@ function drawMap() {
     if (best) selectObject(best.kind, best.id);
   };
 }
-$('#zoomIn').addEventListener('click', () => { BOUNDS.lngMin += 0.002; BOUNDS.lngMax -= 0.002; BOUNDS.latMin += 0.002; BOUNDS.latMax -= 0.002; drawMap(); });
-$('#zoomOut').addEventListener('click', () => { BOUNDS.lngMin -= 0.002; BOUNDS.lngMax += 0.002; BOUNDS.latMin -= 0.002; BOUNDS.latMax += 0.002; drawMap(); });
+$('#zoomIn').addEventListener('click', () => { if (mapMode === 'amap' && amap) { amap.zoomIn(); return; } BOUNDS.lngMin += 0.002; BOUNDS.lngMax -= 0.002; BOUNDS.latMin += 0.002; BOUNDS.latMax -= 0.002; drawMap(); });
+$('#zoomOut').addEventListener('click', () => { if (mapMode === 'amap' && amap) { amap.zoomOut(); return; } BOUNDS.lngMin -= 0.002; BOUNDS.lngMax += 0.002; BOUNDS.latMin -= 0.002; BOUNDS.latMax += 0.002; drawMap(); });
 window.addEventListener('resize', drawMap);
+
+/* ---------- 真地图 (高德 JS API 2.0, GCJ-02) ---------- */
+let amap = null, amapSat = null, amapRoad = null, amapBase = null;
+let amDrone = new Map(), amDock = new Map(), amTrail = new Map(), amSelRing = null;
+const AMAP_CENTER = [114.0788, 22.6571]; // 雪象站 (GCJ-02)
+function droneColor(d) { return d.status === 'offline' ? '#5b6b82' : d.battery < 30 ? '#e5534b' : '#3fb97f'; }
+function loadAmapScript(key, serviceHost) {
+  return new Promise((resolve, reject) => {
+    window._AMapSecurityConfig = { serviceHost };
+    const sc = document.createElement('script');
+    sc.src = 'https://webapi.amap.com/maps?v=2.0&key=' + encodeURIComponent(key);
+    const to = setTimeout(() => reject(new Error('amap load timeout')), 8000);
+    sc.onload = () => { clearTimeout(to); window.AMap ? resolve() : reject(new Error('AMap missing')); };
+    sc.onerror = () => { clearTimeout(to); reject(new Error('amap load error')); };
+    document.head.appendChild(sc);
+  });
+}
+async function initAmap() {
+  const cfg = window.__AMAP__ || {};
+  if (!cfg.key) return; // 无 Key (本地 dev) 时保持 Canvas 兜底
+  try {
+    await loadAmapScript(cfg.key, cfg.serviceHost);
+    amapBase = new AMap.TileLayer();
+    amapSat = new AMap.TileLayer.Satellite();
+    amapRoad = new AMap.TileLayer.RoadNet();
+    amap = new AMap.Map('amap', { center: AMAP_CENTER, zoom: 15, viewMode: '2D', layers: [amapSat, amapRoad], resizeEnable: true });
+    buildAmapOverlays();
+    $('#amap').style.display = 'block';
+    $('#mapCanvas').style.display = 'none';
+    mapMode = 'amap';
+  } catch (e) {
+    const n = $('#mapFallbackNote'); if (n) n.style.display = 'inline';
+    console.warn('[uva] 真地图加载失败, 已切 Canvas 示意图:', e.message);
+  }
+}
+function buildAmapOverlays() {
+  const fenceColor = { no_fly: '#e5534b', mission: '#e0a63c', area: '#d7dee9' };
+  for (const f of state.fences) {
+    const path = f.polygon.map(([lng, lat]) => [lng, lat]);
+    amap.add(new AMap.Polygon({ path, strokeColor: fenceColor[f.kind], strokeWeight: f.kind === 'area' ? 1 : 2, strokeStyle: f.kind === 'area' ? 'dashed' : 'solid', fillColor: fenceColor[f.kind], fillOpacity: 0.13, zIndex: 10 }));
+    const t = new AMap.Text({ text: f.name, position: path[0], anchor: 'bottom-left', style: { background: 'transparent', border: 'none', color: fenceColor[f.kind], 'font-size': '11px' }, zIndex: 11 });
+    amap.add(t);
+  }
+  for (const wl of state.waylines) {
+    amap.add(new AMap.Polyline({ path: wl.waypoints.map(w => [w.lng, w.lat]), strokeColor: '#4f8ff7', strokeOpacity: 0.55, strokeWeight: 1.5, zIndex: 12 }));
+  }
+  for (const d of state.docks) {
+    const sel = state.selected && state.selected.kind === 'dock' && state.selected.id === d.id;
+    const mk = new AMap.Marker({ position: [d.lng, d.lat], anchor: 'center', content: `<div class="am-dock${sel ? ' sel' : ''}">⌂</div>`, zIndex: 20 });
+    mk.setLabel({ content: d.name, direction: 'right', offset: new AMap.Pixel(8, 0) });
+    mk.on('click', () => selectObject('dock', d.id));
+    amDock.set(d.id, mk); amap.add(mk);
+  }
+  for (const d of state.devices) {
+    if (d.lng == null) continue;
+    const mk = new AMap.Marker({ position: [d.lng, d.lat], anchor: 'center', content: droneContent(d), zIndex: 30 });
+    mk.setLabel({ content: `${d.name} ${d.battery}%`, direction: 'right', offset: new AMap.Pixel(10, 0) });
+    mk.on('click', () => selectObject('device', d.id));
+    amDrone.set(d.id, mk); amap.add(mk);
+    const tr = new AMap.Polyline({ path: [], strokeColor: '#3fb97f', strokeOpacity: 0.6, strokeWeight: 2, zIndex: 15 });
+    amTrail.set(d.id, tr); amap.add(tr);
+  }
+  amSelRing = new AMap.CircleMarker({ radius: 16, strokeColor: '#4f8ff7', strokeWeight: 2, fillOpacity: 0, zIndex: 25 });
+  amap.add(amSelRing); amSelRing.hide();
+}
+function droneContent(d) { return `<div class="am-rot" style="transform:rotate(${d.heading || 0}deg);color:${droneColor(d)}">▲</div>`; }
+function updateAmap() {
+  if (!amap) return;
+  try { amap.resize(); } catch { /* 容器隐藏时忽略 */ }
+  for (const d of state.devices) {
+    const mk = amDrone.get(d.id); if (!mk || d.lng == null) continue;
+    const pos = [d.lng, d.lat];
+    try { mk.moveTo(pos, { duration: 950, autoRotation: false }); } catch { mk.setPosition(pos); }
+    mk.setLabel({ content: `${d.name} ${d.battery}%`, direction: 'right', offset: new AMap.Pixel(10, 0) });
+    const dom = mk.getContentDom && mk.getContentDom();
+    const rot = dom && dom.querySelector('.am-rot');
+    if (rot) { rot.style.transform = `rotate(${d.heading || 0}deg)`; rot.style.color = droneColor(d); }
+    const tr = amTrail.get(d.id);
+    if (tr) { const pts = (state.trails[d.id] || []).map(([lng, lat]) => [lng, lat]); tr.setPath(pts); }
+  }
+  for (const d of state.docks) {
+    const mk = amDock.get(d.id); if (!mk) continue;
+    const sel = state.selected && state.selected.kind === 'dock' && state.selected.id === d.id;
+    mk.setContent(`<div class="am-dock${sel ? ' sel' : ''}">⌂</div>`);
+  }
+  const selObj = state.selected ? (state.selected.kind === 'device' ? state.devices.find(x => x.id === state.selected.id) : state.docks.find(x => x.id === state.selected.id)) : null;
+  if (selObj && selObj.lng != null) { amSelRing.setCenter([selObj.lng, selObj.lat]); amSelRing.show(); } else amSelRing.hide();
+}
+function setAmapLayer(mode) {
+  if (!amap) return;
+  if (mode === 'sat') { amap.setLayers([amapSat, amapRoad]); amap.setMapStyle('amap://styles/normal'); }
+  else if (mode === 'street') { amap.setLayers([amapBase]); amap.setMapStyle('amap://styles/normal'); }
+  else if (mode === 'dark') { amap.setLayers([amapBase]); amap.setMapStyle('amap://styles/darkblue'); }
+  document.querySelectorAll('#layerMenu button').forEach(b => b.classList.toggle('on', b.dataset.layer === mode));
+}
+$('#layerBtn').addEventListener('click', () => {
+  if (mapMode !== 'amap') return;
+  const m = $('#layerMenu'); m.style.display = m.style.display === 'block' ? 'none' : 'block';
+});
+document.querySelectorAll('#layerMenu button').forEach(b => b.addEventListener('click', () => { setAmapLayer(b.dataset.layer); $('#layerMenu').style.display = 'none'; }));
+$('#northBtn').addEventListener('click', () => { if (mapMode === 'amap' && amap) { amap.setRotation(0); amap.setPitch(0); } });
 
 /* ---------- SSE 实时流 ---------- */
 function connectSSE() {
@@ -263,7 +366,7 @@ const loaders = {
     $('#memberTable').innerHTML = `<table><tr><th>成员</th><th>账号</th><th>角色</th><th>加入时间</th></tr>${state.members.map(m => `<tr><td>${esc(m.displayName)}</td><td class="mono">${esc(m.username)}</td><td>${esc(m.role)}</td><td class="mono">${esc(m.created_at)}</td></tr>`).join('')}</table>`;
   },
   projects: () => {
-    $('#projGrid').innerHTML = [['惠州演示区巡检项目', '默认 · 永久', state.members.length, '演示管理员'], ['演示区测绘项目', '永久', 4, '飞手·陈演示'], ['湖畔生态巡查项目', '永久', 3, '演示管理员']].map(([n, t, c, by]) => `<div class="proj"><div class="t" style="display:flex;justify-content:space-between"><b>${n}</b><span class="tag blue">${t}</span></div><p class="muted" style="margin-top:8px">成员 ${c} 人 · 创建者 ${by}<br>点位: 惠州演示区（虚构坐标）· 机巢 ${state.docks.length} 座</p></div>`).join('');
+    $('#projGrid').innerHTML = [['雪象演示区巡检项目', '默认 · 永久', state.members.length, '演示管理员'], ['演示区测绘项目', '永久', 4, '飞手·陈演示'], ['站东片区巡查项目', '永久', 3, '演示管理员']].map(([n, t, c, by]) => `<div class="proj"><div class="t" style="display:flex;justify-content:space-between"><b>${n}</b><span class="tag blue">${t}</span></div><p class="muted" style="margin-top:8px">成员 ${c} 人 · 创建者 ${by}<br>点位: 深圳雪象演示区（模拟坐标）· 机巢 ${state.docks.length} 座</p></div>`).join('');
   },
   search: () => {},
 };

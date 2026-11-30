@@ -76,8 +76,8 @@ class Simulator {
             .run(battery <= 20 ? 'red' : 'amber', 'low_battery', 'device', dev.name, msg);
           events.push({ kind: 'alert', level: battery <= 20 ? 'red' : 'amber', text: `${dev.name}: ${msg}` });
         }
-        // 围栏接近: 靠近限飞区西界 lng 0.398
-        if (lng > 0 + 114.394 && dev.id === 2 && this.tickCount % 30 === 0) {
+        // 围栏接近: 靠近限飞区西界 (新锚点下西界 114.0898, 阈值取其西 0.004)
+        if (lng > 0 + 114.0858 && dev.id === 2 && this.tickCount % 30 === 0) {
           events.push({ kind: 'alert', level: 'amber', text: `${dev.name}: 接近演示限飞区边界（模拟判定）` });
         }
       }

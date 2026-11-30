@@ -1,0 +1,13 @@
+# 高德 JS API 安全密钥代理 (官方推荐方式一) —— 放进 app.outofwork.cn 的 server 块
+# 把 <AMAP_JSCODE> 换成真实安全密钥后落服务器配置; 真值不入仓 (本文件只是模板)。
+# 前端对应配置: window._AMapSecurityConfig = { serviceHost: 'https://app.outofwork.cn/_AMapService' }
+# 自定义地图样式代理 (深色样式 amap://styles/darkblue 走这条, 必配)
+location /_AMapService/v4/map/styles {
+    set $args "$args&jscode=<AMAP_JSCODE>";
+    proxy_pass https://webapi.amap.com/v4/map/styles;
+}
+# Web 服务 API 代理
+location /_AMapService/ {
+    set $args "$args&jscode=<AMAP_JSCODE>";
+    proxy_pass https://restapi.amap.com/;
+}
