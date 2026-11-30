@@ -15,6 +15,28 @@ npm start        # 或 PORT=9000 npm start
 
 零外部依赖：不装任何 npm 包、不用 CDN。首次启动自动建库 `data/uva.db`（已 gitignore）并写入种子数据；删掉该文件重启即可重置演示数据。
 
+## 环境模式：dev / test
+
+`UVA_ENV` 切换（`src/config.js`）：
+
+| 模式 | 存储 | 缓存 / 消息 | 依赖 |
+|---|---|---|---|
+| `dev`（默认） | 本地 SQLite（`data/uva.db`） | 无 | 零外部依赖，`npm start` 直接跑 |
+| `test` | **PostgreSQL**（tx 中间件栈） | **Redis** 缓存 overview + 遥测快照；**RocketMQ** 收发领域事件（`uva-events`）；**MQTT/EMQX** 发布遥测与告警（`uva/telemetry`、`uva/alerts`） | 需 `npm install`（驱动在 optionalDependencies） |
+
+test 模式连腾讯云 ecs-tx（Tailscale `100.64.128.87`，部署见 infra 仓 `ecs-tx/middleware/`）。
+存储层是统一的异步接口（`src/db.js`）：dev 用 `node:sqlite`，test 用 `pg` 并做
+SQLite→PG 方言翻译（`datetime()`、`?` 占位符等），业务代码与种子数据两边共用一份。
+
+```bash
+npm install                       # 装 test 模式驱动 (pg / redis / mqtt / rocketmq-client-nodejs)
+cp .env.test.example .env.test    # 填入 PG / Redis 密码 (在 tx 的 /srv/middleware/.env 里)
+npm run start:test                # UVA_ENV=test node src/server.js
+curl http://127.0.0.1:8734/uva/api/v1/health   # env=test, store=pg, infra 三项应为 up
+```
+
+任一中间件连不上时 test 模式只降级并在 health 的 `infra` 字段标 `down`，主服务照常启动。
+
 ## 演示账号
 
 | 用户名 | 密码 | 角色 |

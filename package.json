@@ -1,1 +1,25 @@
-{"description":"UVA 无人机智能指挥系统 — 高仿 MVP（零依赖 Node + SQLite + 原生前端）","engines":{"node":">=22"},"license":"UNLICENSED","main":"src/server.js","name":"uva","private":true,"scripts":{"dev":"node --watch src/server.js","start":"node src/server.js","test":"node test/smoke.js"},"type":"commonjs","version":"0.1.0"}
+{
+  "description": "UVA 无人机智能指挥系统 — 高仿 MVP（Node + 原生前端；dev=SQLite 零依赖，test=PG+Redis+RocketMQ+MQTT 连 tx 中间件）",
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "UNLICENSED",
+  "main": "src/server.js",
+  "name": "uva",
+  "private": true,
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "test": "node test/smoke.js",
+    "start:test": "UVA_ENV=test node src/server.js",
+    "dev:test": "UVA_ENV=test node --watch src/server.js"
+  },
+  "type": "commonjs",
+  "version": "0.2.0",
+  "optionalDependencies": {
+    "mqtt": "^5.16.1",
+    "pg": "^8.23.1",
+    "redis": "^6.4.0",
+    "rocketmq-client-nodejs": "^1.1.0"
+  }
+}

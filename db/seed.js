@@ -1,5 +1,6 @@
 'use strict';
 // 种子数据 — 全部为模拟数据。地点为虚构「惠州演示区」，不含真实 SN 全号 / 姓名 / 电话。
+// 经存储层异步接口写入, SQLite(dev) 与 PostgreSQL(test) 共用。
 const crypto = require('node:crypto');
 
 function hashPassword(password) {
@@ -13,15 +14,15 @@ function verifyPassword(password, salt, hash) {
 }
 module.exports = { hashPassword, verifyPassword };
 
-function seed(db) {
-  const count = db.prepare('SELECT COUNT(*) AS c FROM orgs').get().c;
+async function seed(db) {
+  const count = (await db.prepare('SELECT COUNT(*) AS c FROM orgs').get()).c;
   if (count > 0) return false;
 
   const now = new Date();
   const iso = (d) => d.toISOString().replace('T', ' ').slice(0, 19);
   const daysAgo = (n, h = 10, m = 0) => { const d = new Date(now); d.setDate(d.getDate() - n); d.setHours(h, m, 0, 0); return iso(d); };
 
-  db.prepare('INSERT INTO orgs(id,name,code,region) VALUES(1,?,?,?)')
+  await db.prepare('INSERT INTO orgs(id,name,code,region) VALUES(1,?,?,?)')
     .run('惠州演示区指挥中心', 'HZ-DEMO', '惠州演示区（虚构）');
 
   const { salt, hash } = hashPassword('uva-demo');
@@ -34,7 +35,7 @@ function seed(db) {
     [6, 'duty01', '值班员·郑演示', 'observer', '#475569'],
   ];
   const insUser = db.prepare('INSERT INTO users(id,org_id,username,display_name,role,password_hash,password_salt,avatar_color) VALUES(?,1,?,?,?,?,?,?)');
-  for (const [id, u, dn, role, color] of users) insUser.run(id, u, dn, role, hash, salt, color);
+  for (const [id, u, dn, role, color] of users) await insUser.run(id, u, dn, role, hash, salt, color);
 
   // 中心约 114.385, 23.152 (演示区虚构坐标)
   const docks = [
@@ -43,7 +44,7 @@ function seed(db) {
     [3, '机巢 C · 北岗', 'DOCK-C03', 'UVA Dock Mini', 'idle', 114.385, 23.166, 0, 'v3.1.0'],
   ];
   const insDock = db.prepare('INSERT INTO docks(id,org_id,name,code,model,status,lng,lat,has_drone,firmware) VALUES(?,1,?,?,?,?,?,?,?,?)');
-  for (const d of docks) insDock.run(...d);
+  for (const d of docks) await insDock.run(...d);
 
   const devices = [
     [1, 'UVA-DEMO-001', '巡检一号', 'UVA X4 Pro', 'flying', 62, 114.380, 23.148, 82, 8.5, 45, 'v5.1.0', 1],
@@ -54,7 +55,7 @@ function seed(db) {
     [6, 'UVA-DEMO-006', '备勤一号', 'UVA X4 Mini', 'offline', 15, 114.385, 23.166, 0, 0, 0, 'v4.9.0', 3],
   ];
   const insDev = db.prepare('INSERT INTO devices(id,org_id,sn,name,model,status,battery,lng,lat,alt,speed,heading,firmware,dock_id) VALUES(?,1,?,?,?,?,?,?,?,?,?,?,?,?)');
-  for (const d of devices) insDev.run(...d);
+  for (const d of devices) await insDev.run(...d);
 
   const waylines = [
     [1, '南门周界巡检线', '沿演示区南侧周界往返巡检', JSON.stringify([
@@ -71,7 +72,7 @@ function seed(db) {
       { lng: 114.390, lat: 23.168, alt: 110 }, { lng: 114.385, lat: 23.166, alt: 110 }]), 3420],
   ];
   const insWl = db.prepare('INSERT INTO waylines(id,org_id,name,description,waypoints,distance_m) VALUES(?,1,?,?,?,?)');
-  for (const w of waylines) insWl.run(...w);
+  for (const w of waylines) await insWl.run(...w);
 
   const missions = [
     // name, wayline, device, dock, status, progress, planned offset days
@@ -87,9 +88,10 @@ function seed(db) {
     ['园区全域草稿方案', 1, null, null, 'draft', 0, 0],
   ];
   const insMis = db.prepare('INSERT INTO missions(org_id,name,wayline_id,device_id,dock_id,status,progress,planned_at,started_at) VALUES(1,?,?,?,?,?,?,?,?)');
-  missions.forEach(([name, wl, dev, dock, st, prog, off], i) => {
-    insMis.run(name, wl, dev, dock, st, prog, daysAgo(off, 8 + i, 15), st === 'flying' || st === 'completed' || st === 'failed' ? daysAgo(off, 8 + i, 20) : null);
-  });
+  for (let i = 0; i < missions.length; i++) {
+    const [name, wl, dev, dock, st, prog, off] = missions[i];
+    await insMis.run(name, wl, dev, dock, st, prog, daysAgo(off, 8 + i, 15), st === 'flying' || st === 'completed' || st === 'failed' ? daysAgo(off, 8 + i, 20) : null);
+  }
 
   // 围栏: 限飞红 / 任务黄 / 区域白
   const fences = [
@@ -98,7 +100,7 @@ function seed(db) {
     ['演示区边界', 'area', JSON.stringify([[114.372, 23.140], [114.402, 23.140], [114.402, 23.170], [114.372, 23.170]])],
   ];
   const insFence = db.prepare('INSERT INTO fences(org_id,name,kind,polygon) VALUES(1,?,?,?)');
-  for (const f of fences) insFence.run(...f);
+  for (const f of fences) await insFence.run(...f);
 
   const alertsSeed = [
     ['amber', 'low_battery', 'device', '巡检二号', '电量 28%，低于 30% 阈值，建议返航或换电', 'open', 0],
@@ -108,7 +110,7 @@ function seed(db) {
     ['blue', 'mission', 'mission', '北岗测绘作业', '任务已就绪，等待下发（模拟下发）', 'acked', 1],
   ];
   const insAlert = db.prepare('INSERT INTO alerts(org_id,level,type,target_type,target_name,content,status,created_at) VALUES(1,?,?,?,?,?,?,?)');
-  for (const [lv, tp, tt, tn, ct, st, off] of alertsSeed) insAlert.run(lv, tp, tt, tn, ct, st, daysAgo(off, 9, 30));
+  for (const [lv, tp, tt, tn, ct, st, off] of alertsSeed) await insAlert.run(lv, tp, tt, tn, ct, st, daysAgo(off, 9, 30));
 
   // 计划执行记录 >=30 条
   const insFlight = db.prepare(`INSERT INTO flights(org_id,mission_id,mission_name,project_name,device_id,device_name,dock_id,dock_name,status,distance_m,duration_s,max_alt,battery_used,shout_duration_s,track,started_at,ended_at)
@@ -131,16 +133,16 @@ function seed(db) {
         { lng: 114.384 + (fid % 3) * 0.002, lat: 23.150 },
         { lng: 114.390, lat: 23.155 - (fid % 3) * 0.001 },
       ]);
-      insFlight.run(null, wlNames[wl], '惠州演示区巡检项目', dev, devNames[dev], dock, dockNames[dock],
+      await insFlight.run(null, wlNames[wl], '惠州演示区巡检项目', dev, devNames[dev], dock, dockNames[dock],
         status, dist, dur, 80 + (fid % 4) * 10, 18 + (fid % 20), fid % 4 === 0 ? 30 : 0,
         track, daysAgo(day, 7 + slot * 2, 5), daysAgo(day, 7 + slot * 2, 5 + Math.floor(dur / 60)));
     }
   }
 
   const insMedia = db.prepare('INSERT INTO media(org_id,flight_id,kind,name) VALUES(1,?,?,?)');
-  for (let i = 1; i <= 8; i++) insMedia.run(i, i % 2 ? 'photo' : 'video', `演示媒体-${String(i).padStart(2, '0')}.${i % 2 ? 'jpg' : 'mp4'}`);
+  for (let i = 1; i <= 8; i++) await insMedia.run(i, i % 2 ? 'photo' : 'video', `演示媒体-${String(i).padStart(2, '0')}.${i % 2 ? 'jpg' : 'mp4'}`);
 
-  db.prepare('INSERT INTO audit_logs(org_id,username,action,detail) VALUES(1,?,?,?)').run('system', 'seed', '初始化模拟种子数据（惠州演示区）');
+  await db.prepare('INSERT INTO audit_logs(org_id,username,action,detail) VALUES(1,?,?,?)').run('system', 'seed', '初始化模拟种子数据（惠州演示区）');
   return true;
 }
 module.exports.seed = seed;
