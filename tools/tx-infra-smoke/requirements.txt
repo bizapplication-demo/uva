@@ -1,0 +1,4 @@
+psycopg[binary]>=3.2
+redis>=5
+paho-mqtt>=2.1
+rocketmq-python-client>=5.1
