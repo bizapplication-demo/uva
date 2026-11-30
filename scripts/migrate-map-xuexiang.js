@@ -39,7 +39,7 @@ async function main() {
     try { await store.prepare('UPDATE flights SET track=? WHERE id=?').run(shiftJSON(fl.track, false), fl.id); } catch { /* track 格式异常跳过 */ }
   }
   // 改名: 对含旧名的文本列逐表替换
-  const textCols = [['orgs', 'name'], ['orgs', 'region'], ['orgs', 'code'], ['docks', 'name'], ['waylines', 'name'], ['missions', 'name'], ['flights', 'mission_name'], ['flights', 'project_name'], ['flights', 'dock_name'], ['alerts', 'content']];
+  const textCols = [['orgs', 'name'], ['orgs', 'region'], ['orgs', 'code'], ['docks', 'name'], ['waylines', 'name'], ['waylines', 'description'], ['fences', 'name'], ['missions', 'name'], ['flights', 'mission_name'], ['flights', 'project_name'], ['flights', 'dock_name'], ['alerts', 'content']];
   for (const [t, c] of textCols) {
     const rows = await store.prepare(`SELECT id, ${c} AS v FROM ${t}`).all();
     for (const r of rows) {

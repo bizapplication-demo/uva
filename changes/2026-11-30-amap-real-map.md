@@ -23,3 +23,10 @@
   已迁移库设备在新航线上实时推进正常。
 - 待办（等用户给 Key/jscode）：线上 uva.service 注入 AMAP_JS_KEY、app 站点 nginx 加
   _AMapService 代理段、线上库跑迁移脚本、公网复验真图（锚点目视校准/图层三档/兜底演练）。
+
+## 生产部署记录（2026-11-30 晚，已公网复验通过）
+
+- 生产 ecs-sz 跑的仍是 11 月基线架构（非仓内 test 重构版），本次按最小补丁部署：public 三文件与基线逐字一致、直接覆盖；server.js 在生产版上加同口径 amap-config 路由（读 AMAP_JS_KEY env）；simulator.js 仅 sed 改阈值一行；DB 用一次性脚本执行与仓内迁移脚本相同的平移+改名（另补 fences.name 与 waylines.description 两处，仓内脚本已同步补齐）。
+- Key 注入：systemd drop-in /etc/systemd/system/uva.service.d/amap.conf（600 root）；jscode 只存于 nginx uva-app.conf 的 _AMapService 代理 location（备份 uva-app.conf.bak-20261130-amap）；生产 DB 备份 data/uva.db.bak-20261130-amap，代码备份 public.bak-20261130-amap / src.bak-20261130-amap。
+- 部署中两起权限事故（均已修复）：① /usr 目录权限为 750 root，muse 无穿越权，uva 服务 203/EXEC 起不来 → chmod 755 /usr 恢复；② /srv/uva 目录属主被部署操作覆写为 root:2750，muse 读不到 server.js → chown muse:muse + 2775 恢复。
+- 公网复验（云浏览器实测）：卫星+路网底图渲染，中心雪象一带（雪象村/万科城/华为坂田基地/沈海高速可辨），三机巢新名标记、无人机标记与轨迹在位，无兜底提示，高德署名在位。
