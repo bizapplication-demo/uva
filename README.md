@@ -22,14 +22,17 @@ npm start        # 或 PORT=9000 npm start
 | 模式 | 存储 | 缓存 / 消息 | 依赖 |
 |---|---|---|---|
 | `dev`（默认） | 本地 SQLite（`data/uva.db`） | 无 | 零外部依赖，`npm start` 直接跑 |
-| `test` | **PostgreSQL**（tx 中间件栈） | **Redis** 缓存 overview + 遥测快照；**RocketMQ** 收发领域事件（`uva-events`）；**MQTT/EMQX** 发布遥测与告警（`uva/telemetry`、`uva/alerts`） | 需 `npm install`（驱动在 optionalDependencies） |
+| `test` | **PostgreSQL**（tx 中间件栈） | **Redis** 缓存 overview + 遥测快照，同实例 **Streams** 收发领域事件（`mq:uva-events`，消费组）；**MQTT/EMQX** 发布遥测与告警（`uva/telemetry`、`uva/alerts`） | 需 `npm install`（驱动在 optionalDependencies） |
 
 test 模式连腾讯云 ecs-tx（Tailscale `100.64.128.87`，部署见 infra 仓 `ecs-tx/middleware/`）。
+消息用 Redis Streams（2026-11-30 定，取代 RocketMQ）：stream 键 `mq:` 前缀与缓存键隔离、
+不设 TTL、XADD 时 `MAXLEN ~1000` 修剪；服务端 Redis 淘汰策略为 `volatile-lru`
+（只淘汰带 TTL 的缓存键），消息不会被内存淘汰冲掉。
 存储层是统一的异步接口（`src/db.js`）：dev 用 `node:sqlite`，test 用 `pg` 并做
 SQLite→PG 方言翻译（`datetime()`、`?` 占位符等），业务代码与种子数据两边共用一份。
 
 ```bash
-npm install                       # 装 test 模式驱动 (pg / redis / mqtt / rocketmq-client-nodejs)
+npm install                       # 装 test 模式驱动 (pg / redis / mqtt)
 cp .env.test.example .env.test    # 填入 PG / Redis 密码 (在 tx 的 /srv/middleware/.env 里)
 npm run start:test                # UVA_ENV=test node src/server.js
 curl http://127.0.0.1:8734/uva/api/v1/health   # env=test, store=pg, infra 三项应为 up

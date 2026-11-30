@@ -40,9 +40,6 @@ const config = {
     port: parseInt(process.env.REDIS_PORT || '6379', 10),
     password: process.env.REDIS_PASSWORD || '',
   },
-  rocketmq: {
-    endpoints: process.env.ROCKETMQ_ENDPOINTS || `${TX}:8081`, // Proxy gRPC
-  },
   mqtt: {
     url: process.env.MQTT_URL || `mqtt://${TX}:1883`,
   },

@@ -1,8 +1,19 @@
 'use strict';
-// test 环境基础设施接入: Redis(缓存) / RocketMQ(领域事件) / EMQX-MQTT(遥测通道),
+// test 环境基础设施接入: Redis(缓存 + Streams 轻量消息队列) / EMQX-MQTT(遥测通道),
 // 全部连腾讯云 ecs-tx 中间件栈 (经 Tailscale)。仅在 UVA_ENV=test 时加载。
 // 设计原则: 任一组件连不上只降级并在 health 里标 down, 不拖垮主服务;
 // 驱动均为 optionalDependencies, dev 环境零依赖、不加载本模块。
+//
+// 消息走 Redis Streams (2026-11-30 定, 取代 RocketMQ):
+//   stream 键 mq:uva-events (mq: 前缀与缓存键隔离), 无 TTL, XADD 时 MAXLEN ~1000 修剪;
+//   服务端淘汰策略为 volatile-lru (只淘汰带 TTL 的缓存键), stream 不会被内存淘汰冲掉。
+//   消费用消费组 XREADGROUP + XACK; 阻塞读用独立连接 (duplicate), 不堵缓存连接。
+const os = require('node:os');
+
+const STREAM = 'mq:uva-events';
+const GROUP = 'uva-events-consumer';
+const CONSUMER = `uva-${os.hostname()}`;
+
 function timeout(p, ms, msg) {
   return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
 }
@@ -11,7 +22,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 class Infra {
   constructor(config) {
     this.config = config;
-    this.status = { redis: 'down', rocketmq: 'down', mqtt: 'down' };
+    this.status = { redis: 'down', streams: 'down', mqtt: 'down' };
     this.counters = { mqSent: 0, mqReceived: 0, mqttSent: 0, mqttReceived: 0, cacheHit: 0, cacheMiss: 0 };
     this.closed = false;
   }
@@ -21,7 +32,8 @@ class Infra {
   }
 
   async connect() {
-    await Promise.allSettled([this._connectRedis(), this._connectMqtt(), this._connectRocketMq()]);
+    await Promise.allSettled([this._connectRedis(), this._connectMqtt()]);
+    if (this.status.redis === 'up') await this._connectStreams();
     return this.health();
   }
 
@@ -42,6 +54,44 @@ class Infra {
     } catch (e) {
       this.status.redis = 'down';
       console.error('[infra] redis down:', e.message);
+    }
+  }
+
+  async _connectStreams() {
+    try {
+      this.mqClient = this.redisClient.duplicate();
+      this.mqClient.on('error', () => { this.status.streams = 'down'; });
+      await timeout(this.mqClient.connect(), 8000, 'streams connect timeout');
+      try {
+        await this.mqClient.xGroupCreate(STREAM, GROUP, '0', { MKSTREAM: true });
+      } catch (e) {
+        if (!String(e && e.message).includes('BUSYGROUP')) throw e;
+      }
+      this.status.streams = 'up';
+      this._consumeLoop();
+    } catch (e) {
+      this.status.streams = 'down';
+      console.error('[infra] streams down:', e.message);
+    }
+  }
+
+  async _consumeLoop() {
+    while (!this.closed && this.mqClient) {
+      try {
+        const res = await this.mqClient.xReadGroup(
+          GROUP, CONSUMER, [{ key: STREAM, id: '>' }], { COUNT: 5, BLOCK: 5000 }
+        );
+        if (!res) continue;
+        for (const s of res) {
+          for (const entry of s.messages) {
+            this.counters.mqReceived++;
+            console.log('[infra] streams event:', String(entry.message.data || '').slice(0, 140));
+            await this.mqClient.xAck(STREAM, GROUP, entry.id);
+          }
+        }
+      } catch {
+        if (!this.closed) await sleep(1000);
+      }
     }
   }
 
@@ -66,41 +116,6 @@ class Infra {
     }
   }
 
-  async _connectRocketMq() {
-    try {
-      const { Producer, SimpleConsumer } = require('rocketmq-client-nodejs');
-      const endpoints = this.config.rocketmq.endpoints;
-      this.producer = new Producer({ endpoints });
-      await timeout(this.producer.startup(), 20000, 'rocketmq producer startup timeout');
-      this.consumer = new SimpleConsumer({
-        consumerGroup: 'uva-events-consumer',
-        endpoints,
-        subscriptions: new Map().set('uva-events', '*'),
-      });
-      await timeout(this.consumer.startup(), 20000, 'rocketmq consumer startup timeout');
-      this.status.rocketmq = 'up';
-      this._consumeLoop();
-    } catch (e) {
-      this.status.rocketmq = 'down';
-      console.error('[infra] rocketmq down:', e.message);
-    }
-  }
-
-  async _consumeLoop() {
-    while (!this.closed && this.consumer) {
-      try {
-        const msgs = await this.consumer.receive(5);
-        for (const m of msgs) {
-          this.counters.mqReceived++;
-          console.log('[infra] rocketmq event:', (m.body || '').toString().slice(0, 140));
-          await this.consumer.ack(m);
-        }
-      } catch {
-        await sleep(1000);
-      }
-    }
-  }
-
   // ---- 业务侧钩子 (fire-and-forget, 内部吞异常) ----
 
   // 每秒遥测: 写 Redis 最新快照 + 发 MQTT uva/telemetry (前端 SSE 仍是主通道, 这里是对外通道验证)
@@ -113,7 +128,7 @@ class Infra {
     }
   }
 
-  // 模拟引擎事件: 转 RocketMQ uva-events; 告警另发 MQTT uva/alerts
+  // 模拟引擎事件: 转 Redis Streams mq:uva-events; 告警另发 MQTT uva/alerts
   onEvent(evt) {
     this.sendEvent({ kind: 'simulator-event', ...evt });
     if (evt.kind === 'alert' && this.mqttClient && this.status.mqtt === 'up') {
@@ -121,10 +136,14 @@ class Infra {
     }
   }
 
+  // XADD 一条领域事件 (stream 无 TTL, MAXLEN ~1000 近似修剪防无限增长)
   async sendEvent(obj) {
-    if (!this.producer || this.status.rocketmq !== 'up') return;
+    if (!this.redisClient || this.status.streams !== 'up') return;
     try {
-      await this.producer.send({ topic: 'uva-events', tag: 'uva', body: Buffer.from(JSON.stringify(obj)) });
+      await this.redisClient.xAdd(
+        STREAM, '*', { data: JSON.stringify(obj) },
+        { TRIM: { strategy: 'MAXLEN', strategyModifier: '~', threshold: 1000 } }
+      );
       this.counters.mqSent++;
     } catch { /* ignore */ }
   }
@@ -146,11 +165,10 @@ class Infra {
 
   async close() {
     this.closed = true;
-    try { await this.consumer?.shutdown(); } catch { /* ignore */ }
-    try { await this.producer?.shutdown(); } catch { /* ignore */ }
     try { this.mqttClient?.end(true); } catch { /* ignore */ }
+    try { await this.mqClient?.quit(); } catch { /* ignore */ }
     try { await this.redisClient?.quit(); } catch { /* ignore */ }
   }
 }
 
-module.exports = { Infra };
+module.exports = { Infra, STREAM, GROUP };
